@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classement galactique — Stardust Crew</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { overflow: auto; }
+    .page { width: min(1200px, 100%); margin: 0 auto; padding: 28px; display: grid; gap: 22px; }
+    .grid2 { display: grid; grid-template-columns: 1.6fr 1fr; gap: 22px; }
+    .bars { display: grid; gap: 14px; }
+    .bar-row { display: grid; grid-template-columns: 110px 1fr 90px; gap: 12px; align-items: center; font-size: 14px; }
+    .bar-row .track { height: 14px; border-radius: 99px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+    .bar-row .fill { height: 100%; border-radius: 99px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .kpi { padding: 16px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--border); }
+    .kpi b { display: block; font-size: 26px; }
+    .kpi span { font-size: 11px; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; }
+    .db { display: inline-flex; gap: 6px; align-items: center; margin-right: 14px; font-size: 13px; }
+    @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } .kpis { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+<canvas id="bg" style="position:fixed;inset:0;width:100%;height:100%;z-index:0"></canvas>
+<div style="position:relative;z-index:1">
+  <header class="topbar">
+    <div class="brand"><span class="grad">STARDUST CREW</span><span class="muted" style="letter-spacing:.1em;font-weight:600">· classement galactique</span></div>
+    <div class="net"><span id="dbs"></span><a href="/">← jouer</a></div>
+  </header>
+  <div class="page">
+    <div class="kpis" id="kpis"></div>
+
+    <div class="card">
+      <h2>Classement des astronautes <span class="muted small" style="letter-spacing:0;text-transform:none">(MySQL · vue v_ranking · RANK() OVER)</span></h2>
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-by="best">Meilleur score</button>
+        <button class="tab" data-by="total">Score total</button>
+        <button class="tab" data-by="wins">Victoires</button>
+        <button class="tab" data-by="avg">Score moyen</button>
+      </div>
+      <table>
+        <thead><tr><th>Rang</th><th>Astronaute</th><th>Grade</th><th class="num">Meilleur</th><th class="num">Total</th>
+          <th class="num">Parties</th><th class="num">Victoires</th><th class="num">Missions</th><th class="num">Moyenne</th></tr></thead>
+        <tbody id="rank"></tbody>
+      </table>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>TCP ou WebSocket ? <span class="muted small" style="letter-spacing:0;text-transform:none">(MongoDB · agrégation de la collection connections)</span></h2>
+        <div id="transports"></div>
+      </div>
+      <div class="card">
+        <h2>Sessions en cours</h2>
+        <div id="live"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Dernières sessions <span class="muted small" style="letter-spacing:0;text-transform:none">(MySQL · game_sessions)</span></h2>
+      <table>
+        <thead><tr><th>Code</th><th>Mission</th><th>Hôte</th><th class="num">Joueurs</th><th>État</th><th class="num">Équipe</th><th>Mission</th><th>Vainqueur</th><th>Fin</th><th>Rapport</th></tr></thead>
+        <tbody id="history"></tbody>
+      </table>
+    </div>
+    <p class="hint">Mise à jour automatique toutes les 5 secondes · API : <code>/api/ranking</code>, <code>/api/stats/transports</code>,
+      <code>/api/sessions/history</code>, <code>/api/sessions/{id}/report</code>, <code>/api/health</code></p>
+  </div>
+</div>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString('fr-FR');
+let by = 'best';
+
+async function get(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+}
+
+async function refresh() {
+  try {
+    const [rank, tr, hist, live, health] = await Promise.all([
+      get(`/api/ranking?by=${by}&limit=25`), get('/api/stats/transports'), get('/api/sessions/history?limit=12'),
+      get('/api/sessions'), get('/api/health')]);
+    renderRank(rank.rows);
+    renderTransports(tr);
+    renderHistory(hist.sessions);
+    renderLive(live.sessions);
+    renderHealth(health);
+  } catch (e) {
+    $('#dbs').textContent = 'serveur injoignable : ' + e.message;
+  }
+}
+
+function renderHealth(h) {
+  $('#dbs').innerHTML = h.databases.map((d) =>
+    `<span class="db"><span class="dot ${d.ok ? '' : 'off'}"></span>${esc(d.name)} ${d.ok ? d.latencyMs.toFixed(1) + ' ms' : 'hors ligne'}</span>`).join('');
+  const my = h.databases.find((d) => d.name === 'MySQL') || h.databases[0];
+  const mg = h.databases.find((d) => d.name === 'MongoDB') || h.databases[0];
+  const kpi = (v, l) => `<div class="kpi"><b>${fmt(v)}</b><span>${l}</span></div>`;
+  $('#kpis').innerHTML = kpi(my.counts.players, 'astronautes inscrits') + kpi(my.counts.game_sessions, 'sessions jouées') +
+    kpi((mg.counts.events ?? 0), 'évènements journalisés') +
+    kpi(h.online.players.tcp + h.online.players.ws, `en ligne (TCP ${h.online.players.tcp} · WS ${h.online.players.ws})`);
+}
+
+function renderRank(rows) {
+  const medal = (p) => ['🥇', '🥈', '🥉'][p - 1] || p;
+  $('#rank').innerHTML = rows.length ? rows.map((r) => `<tr>
+    <td class="medal">${medal(r.pos)}</td><td><b>${esc(r.name)}</b> ${r.isBot ? '<span class="badge bot">bot</span>' : ''}</td>
+    <td class="muted small">${esc(r.grade)}</td><td class="num"><b>${fmt(r.best)}</b></td><td class="num">${fmt(r.total)}</td>
+    <td class="num">${r.games}</td><td class="num">${r.wins}</td><td class="num">${r.missions}</td><td class="num">${fmt(r.avg)}</td></tr>`).join('')
+    : '<tr><td colspan="9" class="muted">Aucune partie terminée pour l’instant.</td></tr>';
+}
+
+function renderTransports(d) {
+  const list = d.transports || [];
+  if (!list.length) {
+    $('#transports').innerHTML = '<div class="empty">Pas encore de mesures : jouez une partie en TCP puis une en WebSocket.</div>';
+    return;
+  }
+  const maxRtt = Math.max(...list.map((t) => t.avgRtt || 0), 0.001);
+  const color = { tcp: 'var(--gold)', ws: 'var(--cyan)' };
+  const name = (t) => (t === 'ws' ? 'WebSocket' : 'TCP');
+  let html = '<div class="bars">' + list.map((t) => `<div class="bar-row"><span>${name(t.transport)}</span>
+      <div class="track"><div class="fill" style="width:${(100 * (t.avgRtt || 0)) / maxRtt}%;background:${color[t.transport] || 'var(--violet)'}"></div></div>
+      <b>${(t.avgRtt || 0).toFixed(2)} ms</b></div>`).join('') + '</div>';
+  html += `<p class="hint">RTT moyen (ping aller-retour mesuré par les clients, une fois par seconde).</p>
+    <table><thead><tr><th>Transport</th><th class="num">Connexions</th><th class="num">RTT min</th><th class="num">RTT max</th>
+    <th class="num">Messages reçus</th><th class="num">Messages envoyés</th><th class="num">Octets / message envoyé</th></tr></thead><tbody>` +
+    list.map((t) => `<tr><td><span class="badge ${t.transport}">${name(t.transport)}</span></td><td class="num">${t.connections}</td>
+      <td class="num">${(t.minRtt || 0).toFixed(2)} ms</td><td class="num">${(t.maxRtt || 0).toFixed(2)} ms</td>
+      <td class="num">${fmt(t.msgsIn)}</td><td class="num">${fmt(t.msgsOut)}</td>
+      <td class="num">${t.msgsOut ? (t.bytesOut / t.msgsOut).toFixed(1) : '—'}</td></tr>`).join('') + '</tbody></table>';
+  $('#transports').innerHTML = html;
+}
+
+function renderLive(list) {
+  const states = { waiting: 'en attente', countdown: 'départ…', playing: 'en jeu' };
+  $('#live').innerHTML = list.length ? list.map((s) => `<div class="session">
+      <div class="code">${esc(s.code)}</div><div><div class="title">${esc(s.name)}</div>
+      <div class="sub">${s.players.map((p) => esc(p.name) + ' (' + (p.transport === 'ws' ? 'WS' : 'TCP') + ')').join(', ') || '—'}</div></div>
+      <div class="muted">${s.players.length}/${s.maxPlayers}</div><span class="state ${s.status}">${states[s.status] || s.status}</span></div>`).join('')
+    : '<div class="empty">Aucune session en cours.</div>';
+}
+
+function renderHistory(list) {
+  const states = { waiting: 'en attente', playing: 'en jeu', finished: 'terminée', aborted: 'abandonnée' };
+  $('#history').innerHTML = list.length ? list.map((s) => `<tr><td class="mono">${esc(s.code)}</td><td>${esc(s.name)}</td>
+    <td>${esc(s.host)}</td><td class="num">${s.players}</td><td>${states[s.status] || s.status}</td><td class="num">${fmt(s.teamScore)}</td>
+    <td>${s.status === 'finished' ? (s.missionOk ? '<span class="mission-ok">✓</span>' : '<span class="mission-ko">✗</span>') : ''}</td>
+    <td>${esc(s.winner) || '—'}</td><td class="small muted">${s.endedAt ? new Date(s.endedAt).toLocaleString('fr-FR') : ''}</td>
+    <td>${s.status === 'finished' ? `<a href="/api/sessions/${encodeURIComponent(s.id)}/report" target="_blank">JSON</a>` : ''}</td></tr>`).join('')
+    : '<tr><td colspan="10" class="muted">Aucune session enregistrée.</td></tr>';
+}
+
+$('#tabs').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-by]');
+  if (!t) return;
+  by = t.dataset.by;
+  document.querySelectorAll('#tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
+  refresh();
+});
+
+(function sky() {
+  const c = $('#bg');
+  const g = c.getContext('2d');
+  const draw = () => {
+    c.width = innerWidth;
+    c.height = innerHeight;
+    const grd = g.createLinearGradient(0, 0, 0, c.height);
+    grd.addColorStop(0, '#060a1c');
+    grd.addColorStop(1, '#02030a');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, c.width, c.height);
+    for (let i = 0; i < 260; i++) {
+      g.fillStyle = `rgba(220,230,255,${0.1 + Math.random() * 0.5})`;
+      const s = Math.random() * 1.6;
+      g.fillRect(Math.random() * c.width, Math.random() * c.height, s, s);
+    }
+  };
+  addEventListener('resize', draw);
+  draw();
+}());
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

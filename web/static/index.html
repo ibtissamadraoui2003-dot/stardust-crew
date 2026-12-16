@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stardust Crew — jeu multijoueur spatial</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23eef3ff'/%3E%3Cellipse cx='18' cy='15' rx='8' ry='6' fill='%235ef2ff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="bg"></canvas>
+
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <defs>
+          <linearGradient id="visor" x1="0" x2="1"><stop offset="0" stop-color="#5ef2ff"/><stop offset="1" stop-color="#b98cff"/></linearGradient>
+        </defs>
+        <rect x="6" y="14" width="8" height="14" rx="3" fill="#9aa6d8"/>
+        <circle cx="21" cy="20" r="13" fill="#eef3ff"/>
+        <ellipse cx="24" cy="18.5" rx="8" ry="6.5" fill="url(#visor)"/>
+        <ellipse cx="21.5" cy="16" rx="2.6" ry="1.6" fill="#fff" opacity=".8"/>
+        <path d="M33 4l1.2 2.8L37 8l-2.8 1.2L33 12l-1.2-2.8L29 8l2.8-1.2z" fill="#ffd166"/>
+      </svg>
+      <span class="grad">STARDUST CREW</span>
+    </div>
+    <div class="net">
+      <span id="net-dot" class="dot off"></span>
+      <span class="badge ws" title="Le navigateur utilise toujours WebSocket">WebSocket</span>
+      <span id="ping">— ms</span>
+      <span id="who"></span>
+    </div>
+  </header>
+
+  <!-- ===== 1. Connexion ===== -->
+  <section id="screen-login" class="screen active">
+    <div class="card hero">
+      <h1>STARDUST<span>CREW</span></h1>
+      <p class="tagline">Une supernova approche. Votre équipage de 1 à 4 astronautes a deux minutes pour récolter la poussière d'étoile.</p>
+      <form id="login-form" class="form" autocomplete="on">
+        <div class="field">
+          <label for="name">Pseudo d'astronaute</label>
+          <input id="name" name="username" autocomplete="username" maxlength="16" placeholder="ex : Ibtissam" required>
+        </div>
+        <div class="field">
+          <label for="password">Mot de passe</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" maxlength="64" placeholder="3 caractères minimum" required>
+        </div>
+        <div id="login-error" class="error"></div>
+        <button class="btn big gold" type="submit">EMBARQUER</button>
+      </form>
+      <p class="hint">Le compte est créé à la première connexion. Ce client utilise le transport <b>WebSocket</b> ;
+        le client terminal (<code>go run ./cmd/client</code>) utilise <b>TCP</b>.</p>
+      <div class="rules">
+        <div><span class="ico" style="background:rgba(255,224,102,.15);color:#ffe066">✦</span><span><b>Poussière d'étoile</b> : 10 pts. Ta soute contient 5 objets.</span></div>
+        <div><span class="ico" style="background:rgba(185,140,255,.18);color:#b98cff">◆</span><span><b>Cristal de quasar</b> : 40 pts, près du trou noir.</span></div>
+        <div><span class="ico" style="background:rgba(94,242,255,.14);color:#5ef2ff">⌂</span><span><b>Station</b> : dépose ta récolte pour marquer (soute pleine ×1,5), recharge l'O₂ ; son bouclier te protège du trou noir.</span></div>
+        <div><span class="ico" style="background:rgba(43,179,255,.18);color:#7de9ff">O₂</span><span><b>Oxygène</b> : il baisse sans cesse, plus vite en turbo.</span></div>
+        <div><span class="ico" style="background:rgba(255,140,60,.15);color:#ff9d5c">☄</span><span><b>Météores</b> : ils renversent ta soute.</span></div>
+        <div><span class="ico" style="background:rgba(255,209,102,.15);color:#ffd166">★</span><span><b>Comète dorée</b> : +100 pts. <b>Mission d'équipe</b> : +100 pts chacun.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 2. Lobby ===== -->
+  <section id="screen-lobby" class="screen">
+    <div class="lobby">
+      <div class="col">
+        <div class="card me-card">
+          <div class="avatar"><svg class="suit" viewBox="0 0 44 44" width="44" height="44" id="me-suit"></svg></div>
+          <div>
+            <div class="me-name" id="me-name">—</div>
+            <div class="grade" id="me-grade">Cadet de l'espace</div>
+            <div class="stats" id="me-stats"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Sessions</h2>
+          <div id="session-list" class="sessions"></div>
+          <div class="actions">
+            <form id="create-form" class="row">
+              <input id="session-name" maxlength="24" placeholder="Nom de la mission (facultatif)">
+              <select id="session-max" class="narrow" title="Nombre de places">
+                <option value="1">1 joueur (solo)</option>
+                <option value="2">2 joueurs</option>
+                <option value="3">3 joueurs</option>
+                <option value="4" selected>4 joueurs</option>
+              </select>
+              <button class="btn gold" type="submit">Créer</button>
+            </form>
+            <form id="join-form" class="row">
+              <input id="join-code" maxlength="4" placeholder="Code (ex : K7QX)" style="text-transform:uppercase;font-family:var(--mono);letter-spacing:.2em">
+              <button class="btn" type="submit">Rejoindre</button>
+              <button class="btn" type="button" id="quick-btn">Partie rapide</button>
+            </form>
+          </div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <h2>Classement galactique</h2>
+          <div class="tabs" id="ranking-tabs">
+            <button class="tab active" data-by="best">Meilleur score</button>
+            <button class="tab" data-by="total">Score total</button>
+            <button class="tab" data-by="wins">Victoires</button>
+            <button class="tab" data-by="avg">Moyenne</button>
+          </div>
+          <table>
+            <thead><tr><th>#</th><th>Astronaute</th><th>Grade</th><th class="num" id="rank-col">Meilleur</th><th class="num">Parties</th></tr></thead>
+            <tbody id="ranking-body"></tbody>
+          </table>
+          <p class="hint" style="margin:14px 0 0">Tableau complet, statistiques réseau et historique :
+            <a href="/classement" target="_blank">/classement</a></p>
+        </div>
+        <div class="card">
+          <h2>Tester les deux transports</h2>
+          <p class="hint" style="margin:0">
+            ① <b>TCP</b> : dans un terminal, <code>go run ./cmd/client</code><br>
+            ② <b>WebSocket</b> : ce navigateur, ou <code>go run ./cmd/client -transport ws</code><br>
+            Remplir une session avec des bots : <code>go run ./cmd/client -bots 3 -join CODE</code>
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 3. Salle d'attente ===== -->
+  <section id="screen-room" class="screen">
+    <div class="card room">
+      <div class="room-head">
+        <div>
+          <h2 style="margin-bottom:6px">Salle d'embarquement</h2>
+          <div class="room-title" id="room-name">Mission</div>
+          <div class="hint" id="room-status"></div>
+        </div>
+        <div class="code-box" id="code-box" title="Cliquer pour copier">
+          <small>Code de la session</small>
+          <div class="big-code" id="room-code">----</div>
+          <small id="copy-hint">cliquer pour copier</small>
+        </div>
+      </div>
+      <div class="slots" id="room-slots"></div>
+      <div class="countdown-big" id="room-countdown" hidden></div>
+      <div class="room-actions">
+        <button class="btn big gold" id="start-btn">LANCER LA PARTIE</button>
+        <button class="btn ghost" id="leave-btn">Quitter la session</button>
+        <span class="hint" id="start-hint"></span>
+      </div>
+      <p class="hint" id="bot-hint" style="margin-top:18px">Ajouter des bots dans cette session (autre terminal) :
+        <code id="bot-cmd">go run ./cmd/client -bots 3 -join ----</code></p>
+    </div>
+  </section>
+
+  <!-- ===== 4. Partie ===== -->
+  <section id="screen-game" class="screen">
+    <canvas id="game"></canvas>
+    <div class="hud hud-left">
+      <div class="panel">
+        <div class="score-big"><span id="hud-score">0</span><small>pts</small></div>
+        <div class="cargo" id="hud-cargo"></div>
+      </div>
+      <div class="panel">
+        <div class="label"><span>Oxygène</span><span id="hud-o2-val">100 %</span></div>
+        <div class="bar o2" id="hud-o2"><div style="width:100%"></div></div>
+        <div class="label" style="margin:8px 0 0"><span id="hud-boost">turbo : Maj</span><span id="hud-dock"></span></div>
+      </div>
+    </div>
+    <div class="hud hud-center">
+      <div class="panel">
+        <div class="timer" id="hud-timer">2:00</div>
+        <div class="label" style="margin-top:6px"><span>Mission d'équipe</span><span id="hud-team">0 / 0</span></div>
+        <div class="bar mission" id="hud-mission"><div style="width:0"></div></div>
+        <div class="phase" id="hud-phase" hidden>☀ SUPERNOVA</div>
+      </div>
+    </div>
+    <div class="hud hud-right">
+      <div class="panel"><div class="label"><span>Équipage</span><span>transport · ping</span></div><div class="board" id="hud-board"></div></div>
+    </div>
+    <div class="feed" id="feed"></div>
+    <div class="banner" id="banner"><b></b><span></span></div>
+    <div class="overlay-count" id="count-overlay"></div>
+    <div class="helpbar"><kbd>ZQSD</kbd>/<kbd>WASD</kbd>/<kbd>flèches</kbd> piloter · <kbd>Maj</kbd> turbo ·
+      <kbd>1</kbd>-<kbd>4</kbd> messages · <kbd>M</kbd> son · <kbd>Échap</kbd> quitter</div>
+  </section>
+
+  <!-- ===== 5. Résultats ===== -->
+  <section id="screen-results" class="screen">
+    <div class="card results">
+      <div class="results-head">
+        <h2>Fin de mission</h2>
+        <h1 id="res-title">Mission</h1>
+        <div id="res-mission"></div>
+      </div>
+      <div class="podium" id="res-podium"></div>
+      <table>
+        <thead><tr><th>Place</th><th>Astronaute</th><th class="num">Score</th><th class="num">Poussière</th><th class="num">Cristaux</th>
+          <th class="num">Comètes</th><th class="num">Dépôts</th><th class="num">Chocs</th><th>Transport</th><th class="num">Ping moyen</th></tr></thead>
+        <tbody id="res-body"></tbody>
+      </table>
+      <div class="results-foot">
+        <div class="hint" id="res-saved"></div>
+        <div class="row">
+          <button class="btn ghost" id="res-lobby">Retour au lobby</button>
+          <button class="btn gold" id="res-again">Rejouer (partie rapide)</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="net-overlay" id="net-overlay"><div class="card" style="text-align:center"><div class="spinner"></div>
+  <div id="net-msg">Connexion au serveur...</div></div></div>
+<div class="notice" id="notice"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

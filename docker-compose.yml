@@ -1,0 +1,27 @@
+# OPTIONNEL — MySQL + MongoDB avec Docker Desktop, si tu préfères ne rien installer.
+#
+#   docker compose up -d
+#   export STARDUST_MYSQL='root:stardust@tcp(127.0.0.1:3307)/stardust'
+#   go run ./cmd/server
+#
+# MySQL écoute sur le port 3307 (et non 3306) pour ne pas gêner un MySQL déjà
+# installé sur le Mac. Les deux images existent pour les Mac Apple Silicon (M1).
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: stardust
+      MYSQL_DATABASE: stardust
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+  mongo:
+    image: mongo:8.0
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo-data:/data/db
+volumes:
+  mysql-data:
+  mongo-data:
